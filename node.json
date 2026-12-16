@@ -1,0 +1,90 @@
+{
+    "name": "Plugin: Class Notifier",
+    "permissions": {
+        "network": "Downloads the timetable and assessments from Google Sheets"
+    },
+    "options": [{
+        "title": "Data",
+        "type": "section"
+    }, {
+        "title": "Google Sheet link",
+        "hint": "Share the sheet as 'Anyone with the link: Viewer' and paste its normal link. Leave empty to show demo data.",
+        "name": "sheet_url",
+        "type": "string",
+        "default": ""
+    }, {
+        "title": "Check for changes every (minutes)",
+        "ui_width": 4,
+        "name": "refresh",
+        "type": "integer",
+        "default": 10
+    }, {
+        "title": "Timezone",
+        "ui_width": 4,
+        "name": "timezone",
+        "type": "string",
+        "default": "America/Santiago"
+    }, {
+        "title": "Class notice",
+        "type": "section"
+    }, {
+        "title": "Show before period starts (minutes)",
+        "ui_width": 4,
+        "name": "before",
+        "type": "integer",
+        "default": 5
+    }, {
+        "title": "Keep after period starts (minutes)",
+        "ui_width": 4,
+        "name": "after",
+        "type": "integer",
+        "default": 5
+    }, {
+        "title": "Appearance",
+        "type": "section"
+    }, {
+        "title": "Department",
+        "ui_width": 4,
+        "name": "department",
+        "type": "string",
+        "default": "Physics Department"
+    }, {
+        "title": "School",
+        "ui_width": 4,
+        "name": "school",
+        "type": "string",
+        "default": "The Grange School"
+    }, {
+        "title": "Assessments",
+        "type": "section"
+    }, {
+        "title": "Upcoming assessments per level",
+        "hint": "1 shows only the next one of each level",
+        "ui_width": 4,
+        "name": "per_level",
+        "type": "integer",
+        "default": 1
+    }, {
+        "title": "Show materials (pen, calculator, ..)",
+        "ui_width": 4,
+        "name": "materials",
+        "type": "boolean",
+        "default": true
+    }, {
+        "title": "Footer",
+        "ui_width": 4,
+        "name": "footer",
+        "type": "string",
+        "default": "Check out classroom for detailed information"
+    }, {
+        "title": "Testing",
+        "type": "section"
+    }, {
+        "title": "Pretend it is now",
+        "hint": "Format: 2027-03-08 09:31. The clock runs on from there after saving. Leave empty for normal use.",
+        "ui_width": 6,
+        "name": "test_time",
+        "type": "string",
+        "default": ""
+    }]
+}

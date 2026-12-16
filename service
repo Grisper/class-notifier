@@ -1,0 +1,472 @@
+#!/usr/bin/python
+# -*- coding: utf-8 -*-
+# Class Notifier background service (Python 2.7 on info-beamer OS).
+#
+# Google Sheet (.xlsx export) -> tables -> schedule.json -> zz-plugin.lua
+#
+# The last good download is kept in $SCRATCH, so the screen keeps working
+# while the network is down.
+from __future__ import print_function, division
+
+import io, json, os, re, sys, time, zipfile
+from calendar import timegm
+from datetime import datetime, timedelta, date
+from xml.etree import ElementTree
+
+import pytz
+
+DAYS = {
+    'mon': 0, 'lun': 0, 'tue': 1, 'mar': 1, 'wed': 2, 'mie': 2,
+    'thu': 3, 'jue': 3, 'fri': 4, 'vie': 4,
+}
+MONTHS = dict((m, i + 1) for i, m in enumerate(
+    'jan feb mar apr may jun jul aug sep oct nov dec'.split()))
+MONTHS.update(ene=1, abr=4, ago=8, dic=12)
+LEVELS = ['7TH', '8TH', '1EM', '2EM', '3EM', '4EM']
+HORIZON_DAYS = 4
+ASSESSMENT_COLUMNS = ('level', 'assessment', 'syllabus', 'date')
+CACHE_FORMAT = 2
+
+
+def log(msg):
+    sys.stderr.write('[class-notifier] %s\n' % (msg,))
+    sys.stderr.flush()
+
+
+# Reading .xlsx --------------------------------------------------------
+
+def local(tag):
+    return tag.rsplit('}', 1)[-1]
+
+def text_of(node):
+    # <rPh> holds phonetic hints, which are not part of the cell text
+    if local(node.tag) == 'rPh':
+        return u''
+    if local(node.tag) == 't':
+        return node.text or u''
+    return u''.join(text_of(child) for child in node)
+
+def column_index(ref):
+    idx = 0
+    for char in re.match('[A-Z]+', ref).group(0):
+        idx = idx * 26 + ord(char) - 64
+    return idx - 1
+
+def read_xlsx(raw):
+    "Returns {lower case tab name: [row, ..]}. Cells are unicode or float."
+    archive = zipfile.ZipFile(io.BytesIO(raw))
+    def xml(name):
+        return ElementTree.fromstring(archive.read(name))
+
+    shared = []
+    if 'xl/sharedStrings.xml' in archive.namelist():
+        shared = [text_of(si) for si in xml('xl/sharedStrings.xml')]
+    targets = dict(
+        (rel.get('Id'), rel.get('Target'))
+        for rel in xml('xl/_rels/workbook.xml.rels'))
+
+    tabs = {}
+    for node in xml('xl/workbook.xml').iter():
+        if local(node.tag) != 'sheet':
+            continue
+        rel_id = [v for k, v in node.attrib.items() if local(k) == 'id'][0]
+        target = targets[rel_id]
+        path = target.lstrip('/') if target.startswith('/') else 'xl/' + target
+        rows = []
+        for row in xml(path).iter():
+            if local(row.tag) != 'row':
+                continue
+            cells = []
+            for c in row:
+                if local(c.tag) != 'c':
+                    continue
+                idx = column_index(c.get('r')) if c.get('r') else len(cells)
+                kind, value = c.get('t'), u''
+                if kind == 'inlineStr':
+                    value = text_of(c)
+                else:
+                    v = [child.text for child in c if local(child.tag) == 'v']
+                    v = v[0] if v and v[0] is not None else u''
+                    if kind == 's' and v:
+                        value = shared[int(v)]
+                    elif kind in ('str', 'b'):
+                        value = u'' + v
+                    elif kind == 'e':
+                        value = u''
+                    elif v:
+                        value = float(v)
+                cells.extend([u''] * (idx + 1 - len(cells)))
+                cells[idx] = value
+            rows.append(cells)
+        tabs[node.get('name').strip().lower()] = rows
+    return tabs
+
+
+# Understanding cells --------------------------------------------------
+
+def as_text(value):
+    if isinstance(value, float):
+        return u'%d' % value if value == int(value) else u'%s' % value
+    return value.strip()
+
+def as_records(rows, *required):
+    "Finds the header row, then returns a list of {header: value}"
+    for start, row in enumerate(rows):
+        header = [as_text(cell).lower() for cell in row]
+        if all(name in header for name in required):
+            break
+    else:
+        raise ValueError('header row needs columns: %s' % ', '.join(required))
+    records = []
+    for row in rows[start + 1:]:
+        if any(as_text(cell) for cell in row):
+            record = dict((name, u'') for name in header if name)
+            record.update((name, cell) for name, cell in zip(header, row) if name)
+            records.append(record)
+    return records
+
+def parse_days(value):
+    "'Mon', 'Monday', 'Lunes', 1 or 'Mon-Thu' -> list of weekday numbers"
+    text = as_text(value).lower().replace(u'\xe9', u'e')
+    days = []
+    for part in re.split(u'[-\u2013]', text):
+        part = part.strip()
+        if part in ('1', '2', '3', '4', '5'):
+            days.append(int(part) - 1)
+        else:
+            days.append(DAYS[part[:3]])
+    return list(range(days[0], days[-1] + 1))
+
+def parse_periods(value):
+    "5, 'P5', '5-6' or '5, 6' -> list of period numbers"
+    periods = []
+    for part in re.split('[,;/]', as_text(value)):
+        numbers = [int(n) for n in re.findall('[0-9]+', part)]
+        if not numbers:
+            raise ValueError('bad period')
+        periods.extend(range(numbers[0], numbers[-1] + 1))
+    return periods
+
+def parse_minutes(value):
+    "Sheets time (fraction of a day) or '8:05' -> minutes since midnight"
+    if isinstance(value, float):
+        return int(round((value % 1) * 1440))
+    hours, minutes = re.match(r'(\d{1,2})[:.](\d{2})', value.strip()).groups()
+    return int(hours) * 60 + int(minutes)
+
+def parse_date(value):
+    "Returns a date, or None if the cell holds no full date"
+    if isinstance(value, float):
+        return date(1899, 12, 30) + timedelta(days=int(value))
+    text = value.strip().lower()
+    try:
+        m = re.match(r'(\d{4})-(\d{1,2})-(\d{1,2})', text)
+        if m:
+            return date(*[int(n) for n in m.groups()])
+        m = re.match(r'(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$', text)
+        if m:
+            day, month, year = [int(n) for n in m.groups()]
+            return date(year, month, day)
+        m = re.search(r'(\d{1,2})\s+(?:de\s+)?([a-z]{3})[a-z]*\.?\s+(?:de\s+)?(\d{4})', text)
+        if m:
+            return date(int(m.group(3)), MONTHS[m.group(2)], int(m.group(1)))
+    except (ValueError, KeyError):
+        pass
+    return None
+
+def read_date_cell(value):
+    "[iso date, ''] or [None, the text as typed]"
+    when = parse_date(value)
+    return [when.isoformat(), ''] if when else [None, as_text(value)]
+
+def level_key(level):
+    level = level.upper()
+    return (LEVELS.index(level) if level in LEVELS else len(LEVELS), level)
+
+def class_key(name):
+    "7th and 8th come before 1EM..4EM"
+    m = re.match(r'\s*(\d+)', name)
+    number = int(m.group(1)) if m else 99
+    return (0 if number in (7, 8) else 1, number, name)
+
+def normalize(tabs):
+    "Raw tabs -> plain JSON data. Bad rows are skipped and reported."
+    problems = []
+    def each(tab, *required):
+        if tab not in tabs:
+            problems.append('tab "%s" is missing' % tab)
+            return
+        try:
+            records = as_records(tabs[tab], *required)
+        except ValueError as err:
+            problems.append('tab "%s": %s' % (tab, err))
+            return
+        for record in records:
+            yield record
+
+    periods = []
+    for r in each('periods', 'days', 'period', 'start', 'end'):
+        try:
+            for day in parse_days(r['days']):
+                for period in parse_periods(r['period']):
+                    periods.append([
+                        day, period,
+                        parse_minutes(r['start']), parse_minutes(r['end'])])
+        except Exception:
+            problems.append('periods: cannot read row %r' % (r,))
+
+    known = set((p[0], p[1]) for p in periods)
+    lessons = []
+    for r in each('timetable', 'day', 'period', 'class', 'room', 'teacher'):
+        try:
+            if not as_text(r['class']):
+                raise ValueError('no class')
+            for day in parse_days(r['day']):
+                for period in parse_periods(r['period']):
+                    if (day, period) not in known:
+                        raise ValueError('no such period')
+                    lessons.append([
+                        day, period, as_text(r['class']),
+                        as_text(r['room']), as_text(r['teacher'])])
+        except Exception:
+            problems.append('timetable: cannot read row %r' % (r,))
+
+    assessments = []
+    for r in each('assessments', 'level', 'assessment', 'syllabus', 'date'):
+        levels = [l.strip() for l in re.split('[,;/]', as_text(r['level'])) if l.strip()]
+        title = as_text(r['assessment'])
+        if not levels or not title:
+            problems.append('assessments: level or assessment missing in %r' % (r,))
+            continue
+        # Every other short column header is a class: A, B, C, ..
+        dates = []
+        for name in sorted(r):
+            if name not in ASSESSMENT_COLUMNS and len(name) <= 4 and as_text(r[name]):
+                dates.append([name.upper()] + read_date_cell(r[name]))
+        if as_text(r['date']):
+            dates.append(['Others' if dates else 'All classes'] + read_date_cell(r['date']))
+        for level in levels:
+            assessments.append([level, title, as_text(r['syllabus']), dates])
+
+    return dict(periods=periods, lessons=lessons,
+                assessments=assessments, problems=problems)
+
+
+# Building what the screen shows ---------------------------------------
+
+DAY_NAMES = 'Mon Tue Wed Thu Fri Sat Sun'.split()
+MONTH_NAMES = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split()
+
+def clock(minutes):
+    return '%d:%02d' % divmod(minutes, 60)
+
+def date_groups(dates, today):
+    "Classes with the same date share a line. Past dates are dropped."
+    groups = {}
+    for name, when, text in dates:
+        if when:
+            day = datetime.strptime(when, '%Y-%m-%d').date()
+            left = (day - today).days
+            if left < 0:
+                continue
+            group = dict(
+                sort=when, soon=left <= 7,
+                date='%s %d %s' % (DAY_NAMES[day.weekday()], day.day, MONTH_NAMES[day.month - 1]),
+                due='Today' if left == 0 else 'Tomorrow' if left == 1
+                    else 'in %d days' % left)
+        else:
+            group = dict(sort='9999' + text, soon=False, date=text, due='')
+        groups.setdefault(group['sort'], dict(group, classes=[]))['classes'].append(name)
+    result = [groups[key] for key in sorted(groups)]
+    for group in result:
+        group['classes'] = ' '.join(group['classes'])
+    return result
+
+def build(data, now, tz, before, after, per_level=1):
+    "now: unix time (already shifted when testing)"
+    today = datetime.fromtimestamp(now, tz).date()
+
+    notices = []
+    for offset in range(-1, HORIZON_DAYS):
+        day = today + timedelta(days=offset)
+        for weekday, period, start, end in data['periods']:
+            if weekday != day.weekday():
+                continue
+            classes = sorted(
+                (l[2:] for l in data['lessons']
+                 if l[0] == weekday and l[1] == period),
+                key=lambda l: class_key(l[0]))
+            if not classes:
+                continue
+            naive = datetime(day.year, day.month, day.day) + timedelta(minutes=start)
+            starts = timegm(tz.localize(naive).utctimetuple())
+            notices.append(dict(
+                id='%s-%d' % (day.isoformat(), period),
+                period=period,
+                day=DAY_NAMES[weekday],
+                time='%s - %s' % (clock(start), clock(end)),
+                show=starts - before * 60,
+                starts=starts,
+                hide=starts + after * 60,
+                classes=[dict(name=c[0], room=c[1], teacher=c[2]) for c in classes]))
+    notices.sort(key=lambda n: n['show'])
+
+    by_level = {}
+    for level, title, syllabus, dates in data['assessments']:
+        groups = date_groups(dates or [['All classes', None, 'To be announced']], today)
+        if groups:
+            by_level.setdefault(level.upper(), []).append(dict(
+                level=level, key=level.upper(), title=title, syllabus=syllabus,
+                dates=groups, sort=groups[0]['sort']))
+    assessments = []
+    for key in by_level:
+        upcoming = sorted(by_level[key], key=lambda a: a['sort'])
+        assessments.extend(upcoming[:max(1, per_level)])
+    assessments.sort(key=lambda a: (a['sort'], level_key(a['key'])))
+    return dict(notices=notices, assessments=assessments)
+
+
+# Download and cache ---------------------------------------------------
+
+def export_url(url):
+    m = re.search(r'docs\.google\.com/spreadsheets/d/([\w-]+)', url)
+    if m and m.group(1) != 'e':
+        return 'https://docs.google.com/spreadsheets/d/%s/export?format=xlsx' % m.group(1)
+    return url
+
+def download(url):
+    import requests
+    try:
+        r = requests.get(export_url(url), timeout=30)
+    except requests.exceptions.RequestException as err:
+        log('request failed: %s' % err)
+        raise ValueError('No connection to the Google Sheet. Check the network.')
+    if r.status_code in (401, 403, 404):
+        raise ValueError('The sheet is not shared as "Anyone with the link", or the link is wrong')
+    r.raise_for_status()
+    if not r.content.startswith(b'PK'):
+        raise ValueError('The sheet is not shared as "Anyone with the link"')
+    return normalize(read_xlsx(r.content))
+
+def write_json(path, obj, sync=False):
+    raw = json.dumps(obj, sort_keys=True).encode('utf-8')
+    with open(path + '.tmp', 'wb') as f:
+        f.write(raw)
+        if sync:
+            f.flush()
+            os.fsync(f.fileno())
+    os.rename(path + '.tmp', path)
+
+def read_json(path):
+    with open(path, 'rb') as f:
+        return json.loads(f.read().decode('utf-8'))
+
+class Source(object):
+    "Keeps the newest usable data for one sheet link"
+    def __init__(self, url, refresh):
+        self.url = url
+        self.refresh = max(1, refresh) * 60
+        self.next_try = 0
+        self.error = ''
+        self.data = None
+        self.cache = os.path.join(os.environ.get('SCRATCH', '.'), 'sheet-cache.json')
+        if not url:
+            self.data = read_json('demo.json')
+            return
+        try:
+            cached = read_json(self.cache)
+            if cached['url'] == url and cached.get('format') == CACHE_FORMAT:
+                self.data = cached['data']
+                log('using cached sheet until the download succeeds')
+        except Exception as err:
+            log('no usable cache: %s' % err)
+
+    def poll(self, uptime):
+        if not self.url or uptime < self.next_try:
+            return
+        try:
+            data = download(self.url)
+            if not data['periods'] and not data['lessons'] and not data['assessments']:
+                raise ValueError('; '.join(data['problems']) or 'sheet is empty')
+        except Exception as err:
+            self.error = '%s' % (err,)
+            self.next_try = uptime + 60
+            log('download failed, retry in 60s: %s' % self.error)
+            return
+        self.error = ''
+        self.next_try = uptime + self.refresh
+        if data != self.data:
+            self.data = data
+            log('sheet loaded: %d lessons, %d periods, %d assessments' % (
+                len(data['lessons']), len(data['periods']), len(data['assessments'])))
+            for problem in data['problems']:
+                log('CHECK SHEET: %s' % problem)
+            try:
+                write_json(self.cache, dict(url=self.url, format=CACHE_FORMAT, data=data), sync=True)
+            except Exception as err:
+                log('cannot write cache: %s' % err)
+
+
+def uptime():
+    # unlike time.time(), not affected by clock changes after boot
+    with open('/proc/uptime') as f:
+        return float(f.read().split()[0])
+
+def test_offset(config, tz):
+    value = (config.get('test_time') or '').strip()
+    if not value:
+        return 0
+    try:
+        wanted = datetime.strptime(value, '%Y-%m-%d %H:%M')
+        return timegm(tz.localize(wanted).utctimetuple()) - int(time.time())
+    except ValueError:
+        log('cannot read test time %r' % value)
+        return 0
+
+def minutes_option(config, name, default):
+    value = config.get(name)
+    return default if value is None else max(0, value)
+
+def main():
+    raw_config = source = written = None
+    while True:
+        with open('config.json', 'rb') as f:
+            raw = f.read()
+        if raw != raw_config:
+            old, raw_config = raw_config, raw
+            config = json.loads(raw.decode('utf-8'))
+            try:
+                tz = pytz.timezone(config.get('timezone') or 'America/Santiago')
+            except pytz.UnknownTimeZoneError:
+                log('unknown timezone, using America/Santiago')
+                tz = pytz.timezone('America/Santiago')
+            # config.json is also rewritten for unrelated reasons. Only
+            # restart the test clock if its value really changed.
+            before = json.loads(old.decode('utf-8')) if old else {}
+            if not old or before.get('test_time') != config.get('test_time'):
+                offset = test_offset(config, tz)
+            url = (config.get('sheet_url') or '').strip()
+            refresh = config.get('refresh') or 10
+            if source is None or (source.url, source.refresh) != (url, max(1, refresh) * 60):
+                source = Source(url, refresh)
+
+        source.poll(uptime())
+        if source.data:
+            output = build(
+                source.data, time.time() + offset, tz,
+                minutes_option(config, 'before', 5),
+                minutes_option(config, 'after', 5),
+                minutes_option(config, 'per_level', 1))
+        else:
+            output = dict(notices=[], assessments=[])
+        output.update(
+            offset=offset,
+            demo=not source.url,
+            error=source.error if not source.data else '')
+        if output != written:
+            write_json('schedule.json', output)
+            written = output
+        time.sleep(5)
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,41 @@
+<html>
+  <body>
+    <div class='row'>
+      <div class='col-xs-6'>
+        <select class='form-control' id='mode'>
+          <option value='auto'>Automatic (slot: assessments, overlay: class notice)</option>
+          <option value='assessments'>Assessment dates</option>
+          <option value='notice'>Class notice</option>
+        </select>
+      </div>
+      <div class='col-xs-6'>
+        <select class='form-control' id='level'>
+          <option value=''>Assessments: all levels</option>
+          <option value='7TH'>Assessments: 7th</option>
+          <option value='8TH'>Assessments: 8th</option>
+          <option value='1EM'>Assessments: 1EM</option>
+          <option value='2EM'>Assessments: 2EM</option>
+          <option value='3EM'>Assessments: 3EM</option>
+          <option value='4EM'>Assessments: 4EM</option>
+        </select>
+      </div>
+    </div>
+    <div id='bottom'></div>
+    <script src='hosted.js'></script>
+    <script>
+      const mode = document.getElementById('mode'),
+            level = document.getElementById('level')
+      ib.setDefaultStyle()
+      ib.onConfigUpdate(config => {
+        mode.value = config.mode || 'auto'
+        level.value = config.level || ''
+      })
+      const change = () => ib.set_config({
+        mode: mode.value,
+        level: level.value,
+      })
+      mode.addEventListener('change', change)
+      level.addEventListener('change', change)
+    </script>
+  </body>
+</html>

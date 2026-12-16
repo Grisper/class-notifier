@@ -1,0 +1,16 @@
+{
+    "name": "Plugin: Class Notifier",
+    "author": "Pablo Ortega",
+    "desc": "Shows upcoming classes at every period change, plus assessment dates, from one Google Sheet",
+    "platforms": ["pi/v7", "pi/epoch-2"],
+    "lifecycle": "beta",
+    "version": "2",
+    "offline": {
+        "support": "maybe",
+        "info": "Keeps using the last downloaded sheet while offline. Needs a correct system clock."
+    },
+    "nesting": {
+        "parents": ["hdv2-player-plugin"],
+        "childs": []
+    }
+}
