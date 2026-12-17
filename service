@@ -22,7 +22,7 @@ DAYS = {
 MONTHS = dict((m, i + 1) for i, m in enumerate(
     'jan feb mar apr may jun jul aug sep oct nov dec'.split()))
 MONTHS.update(ene=1, abr=4, ago=8, dic=12)
-LEVELS = ['7TH', '8TH', '1EM', '2EM', '3EM', '4EM']
+LEVELS = ['7TH', '8TH', '1EM', '2EM', '3EM', '4EM', 'AS', 'A2', 'CPC', 'PAES']
 HORIZON_DAYS = 4
 ASSESSMENT_COLUMNS = ('level', 'assessment', 'syllabus', 'date')
 CACHE_FORMAT = 2

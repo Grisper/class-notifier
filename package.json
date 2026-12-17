@@ -4,7 +4,7 @@
     "desc": "Shows upcoming classes at every period change, plus assessment dates, from one Google Sheet",
     "platforms": ["pi/v7", "pi/epoch-2"],
     "lifecycle": "beta",
-    "version": "2",
+    "version": "3",
     "offline": {
         "support": "maybe",
         "info": "Keeps using the last downloaded sheet while offline. Needs a correct system clock."

@@ -244,10 +244,15 @@ local function paginate(items, size, right)
     return pages
 end
 
+-- filter: "" for all levels, or a list such as "7TH,8TH"
 local function assessment_pages(filter, right)
+    local wanted = {}
+    for key in filter:gmatch("[^,]+") do
+        wanted[key] = true
+    end
     local items = {}
     for _, item in ipairs(schedule.assessments) do
-        if filter == "" or filter == item.key then
+        if filter == "" or wanted[item.key] then
             items[#items+1] = item
         end
     end

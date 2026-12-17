@@ -22,6 +22,11 @@ Plugin for info-beamer's **HD Image/Video Player V2**.
 Extra rows above the header are ignored. In Assessments, any extra column with a
 header of up to 4 characters counts as a class.
 
+Levels: 7th, 8th, 1EM, 2EM, 3EM, 4EM, AS, A2, CPC, PAES.
+
+Add the plugin to several slots to show assessments between videos. Tick the
+levels of each slot, for example 7th and 8th. Nothing ticked means all levels.
+
 How assessments behave:
 
 - Each level shows only its next assessment (option "Upcoming assessments per level").
