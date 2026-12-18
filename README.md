@@ -11,6 +11,9 @@ Plugin for info-beamer's **HD Image/Video Player V2**.
 | Overlay | Fullscreen class notice, 5 min before to 5 min after each period starts |
 | Slot in the content cycle | Upcoming assessments of all levels, soonest first, with days left |
 
+The note below the classes is the option "Note below the classes". Leave it
+empty to hide it.
+
 ## Google Sheet
 
 | Tab | Columns | Notes |

@@ -118,7 +118,33 @@ end
 
 local GRID = {{1,1}, {2,1}, {3,1}, {2,2}, {3,2}, {3,2}, {4,2}, {4,2}, {3,3}}
 
+-- The note takes one to three lines at the bottom of the screen
+local NOTE_BOTTOM = 1050
+
+local function layout_note(text)
+    local size = 60
+    local lines = wrap(bold, text, size, 1800)
+    while #lines > 2 and size > 40 do
+        size = size - 2
+        lines = wrap(bold, text, size, 1800)
+    end
+    while #lines > 3 do
+        lines[#lines] = nil
+    end
+    -- Narrow the text while it needs no extra line, so lines get similar lengths
+    for width = 1750, 600, -50 do
+        local narrower = wrap(bold, text, size, width)
+        if #narrower > #lines then
+            break
+        end
+        lines = narrower
+    end
+    local step = size * 1.15
+    return {lines = lines, size = size, step = step, y = NOTE_BOTTOM - #lines * step}
+end
+
 local function layout_notice(notice)
+    local note = layout_note(config.note or "")
     local n = #notice.classes
     local cols, rows
     if GRID[n] then
@@ -128,6 +154,9 @@ local function layout_notice(notice)
         rows = math.ceil(n / cols)
     end
     local x1, y1, x2, y2, gap = 60, 300, 1860, 1020, 30
+    if #note.lines > 0 then
+        y2 = note.y - 35
+    end
     local w = (x2 - x1 - gap * (cols - 1)) / cols
     local h = (y2 - y1 - gap * (rows - 1)) / rows
     -- Same text sizes on all cards: the longest name decides
@@ -151,7 +180,7 @@ local function layout_notice(notice)
         }
     end
     return {
-        cards = cards, h = h, strip = math.floor(h * 0.50),
+        note = note, cards = cards, h = h, strip = math.floor(h * 0.50),
         name = name_size, room = room_size, teacher = teacher_size,
     }
 end
@@ -194,8 +223,11 @@ local function draw_notice(notice, now)
         write_center(bold, card.x1, card.x2, top, card.class.room, l.room, WHITE)
         write_center(regular, card.x1, card.x2, top + l.room + l.teacher * 0.15, card.class.teacher, l.teacher, SOFT)
     end
+    for i, line in ipairs(l.note.lines) do
+        write_center(bold, 0, 1920, l.note.y + (i - 1) * l.note.step, line, l.note.size, WHITE)
+    end
     if schedule.demo then
-        draw_footer("", 1)
+        write(regular, 60, 20, "DEMO DATA: no Google Sheet link yet", 40, WHITE)
     end
 end
 

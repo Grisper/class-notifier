@@ -40,6 +40,13 @@
         "type": "integer",
         "default": 5
     }, {
+        "title": "Note below the classes",
+        "hint": "Leave empty for no note. The classes then use the whole screen.",
+        "ui_width": 12,
+        "name": "note",
+        "type": "string",
+        "default": "Leave your backpack outside classroom over designated areas, bring at least one pen/pencil, notebook and booklet"
+    }, {
         "title": "Appearance",
         "type": "section"
     }, {
